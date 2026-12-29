@@ -1,0 +1,44 @@
+# Opcional: só funciona com conta paga do Apple Developer.
+# Segredos do repositório: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (conteúdo do arquivo .p8), APPLE_TEAM_ID
+# Variável do repositório: BUNDLE_ID (o identificador criado na sua conta Apple)
+name: Enviar ao TestFlight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gerar projeto
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Preparar chave
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/chave.p8"
+          chmod 600 "$RUNNER_TEMP/chave.p8"
+      - name: Arquivar e enviar
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE: ${{ vars.BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/chave.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          xcodebuild -project DisparoCorrida.xcodeproj -scheme DisparoCorrida -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/app.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            "${AUTH[@]}" archive
+          /usr/libexec/PlistBuddy -c "Add :method string app-store-connect" -c "Add :destination string upload" \
+            -c "Add :teamID string $TEAM" -c "Add :signingStyle string automatic" exportar.plist
+          xcodebuild -exportArchive -archivePath build/app.xcarchive -exportOptionsPlist exportar.plist \
+            -exportPath build/saida "${AUTH[@]}"
+      - name: Apagar chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/chave.p8"

@@ -1,0 +1,41 @@
+name: Montar app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testar a lógica do disparo
+        run: swift test --package-path Core
+      - name: Gerar projeto
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Compilar para iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project DisparoCorrida.xcodeproj -scheme DisparoCorrida \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Empacotar IPA (sem assinatura)
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DisparoCorrida.app Payload/
+          zip -qry DisparoCorrida.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DisparoCorrida-ipa
+          path: DisparoCorrida.ipa
+      - name: Publicar para baixar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          gh release create "$TAG" DisparoCorrida.ipa --title "Disparo Corrida $TAG" \
+            --notes "IPA sem assinatura. Assine com Sideloadly ou AltStore." --target "$GITHUB_SHA"

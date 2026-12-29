@@ -21,15 +21,23 @@ enum LinkState: Equatable {
 
 struct LinkError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// Falha passageira: a câmera só pediu para esperar.
+    let temporary: Bool
+    init(_ message: String, temporary: Bool = false) { self.message = message; self.temporary = temporary }
     var errorDescription: String? { message }
 }
 
 /// Um jeito de disparar a câmera (cabo ou Wi-Fi). Tudo é chamado na fila principal.
 protocol CameraLink: AnyObject {
     var onState: ((LinkState) -> Void)? { get set }
+    /// Um quadro JPEG da imagem ao vivo da câmera e o instante em que chegou.
+    var onFrame: ((Data, Double) -> Void)? { get set }
+    /// Aviso sobre a imagem ao vivo; nil quando ela volta.
+    var onNotice: ((String?) -> Void)? { get set }
     func connect()
     func disconnect()
+    /// Liga ou desliga a imagem ao vivo. Pode ser chamado antes de a câmera estar pronta.
+    func setLiveView(_ on: Bool)
     /// `hold`: quanto tempo segurar o botão (sequência de fotos).
     /// O resultado é o tempo, em segundos, até a câmera confirmar o disparo.
     func shoot(hold: Double, autofocus: Bool, completion: @escaping (Result<Double, Error>) -> Void)

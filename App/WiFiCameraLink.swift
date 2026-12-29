@@ -1,9 +1,16 @@
 import Foundation
 import DisparoCore
+import QuartzCore
 
 /// Canon EOS por Wi-Fi (CCAPI). Precisa da ativação feita uma vez no site da Canon.
 final class WiFiCameraLink: CameraLink {
     var onState: ((LinkState) -> Void)?
+    var onFrame: ((Data, Double) -> Void)?
+    var onNotice: ((String?) -> Void)?
+    private var wantsLive = false
+    private var liveToken = 0
+    private var liveOn = false
+    private var failures = 0
     private let address: String
     private var base: URL?
     private var shutter: CCAPIShutter?
@@ -39,12 +46,69 @@ final class WiFiCameraLink: CameraLink {
                 }
                 self.shutter = found
                 self.onState?(.ready("Canon · Wi-Fi"))
+                if self.wantsLive { self.startLive() }
             }
         }
     }
 
+    func setLiveView(_ on: Bool) {
+        wantsLive = on
+        if on { startLive() } else { stopLive() }
+    }
+
+    private func startLive() {
+        guard !liveOn, let shutter else { return }
+        guard let path = shutter.livePath, let frame = shutter.framePath else {
+            onNotice?("Esta câmera não manda a imagem por Wi-Fi. Use o cabo ou a imagem do iPhone.")
+            return
+        }
+        liveOn = true
+        liveToken += 1
+        failures = 0
+        let token = liveToken
+        request("POST", path, ["liveviewsize": "medium", "cameradisplay": "on"]) { [weak self] result in
+            guard let self, token == self.liveToken else { return }
+            if case .success = result { return self.fetch(frame, token) }
+            self.request("POST", path, ["liveviewsize": "small", "cameradisplay": "on"]) { [weak self] _ in
+                self?.fetch(frame, token)
+            }
+        }
+    }
+
+    private func stopLive() {
+        guard liveOn else { return }
+        liveOn = false
+        liveToken += 1
+        onNotice?(nil)
+        if let path = shutter?.livePath { request("POST", path, ["liveviewsize": "off", "cameradisplay": "on"]) { _ in } }
+    }
+
+    private func fetch(_ path: String, _ token: Int) {
+        guard liveOn, token == liveToken else { return }
+        if shooting { return later(0.03, path, token) }
+        request("GET", path, nil) { [weak self] result in
+            guard let self, token == self.liveToken else { return }
+            if case .success(let jpeg) = result, jpeg.count > 100 {
+                if self.failures > 10 { self.onNotice?(nil) }
+                self.failures = 0
+                self.onFrame?(jpeg, CACurrentMediaTime())
+                self.later(0.005, path, token)
+            } else {
+                self.failures += 1
+                if self.failures == 11 { self.onNotice?("A Canon não está mandando a imagem por Wi-Fi.") }
+                self.later(self.failures > 10 ? 0.5 : 0.05, path, token)
+            }
+        }
+    }
+
+    private func later(_ wait: Double, _ path: String, _ token: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.fetch(path, token) }
+    }
+
     func disconnect() {
-        session.invalidateAndCancel()
+        // Não dá para esperar a resposta: avisa a câmera e fecha quando terminar.
+        stopLive()
+        session.finishTasksAndInvalidate()
         shutter = nil
         onState?(.off)
     }

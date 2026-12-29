@@ -1,10 +1,13 @@
 import Foundation
 import ImageCaptureCore
 import DisparoCore
+import QuartzCore
 
 /// Canon EOS pelo cabo USB-C, com comandos PTP enviados pelo ImageCaptureCore da Apple.
 final class USBCameraLink: NSObject, CameraLink {
     var onState: ((LinkState) -> Void)?
+    var onFrame: ((Data, Double) -> Void)?
+    var onNotice: ((String?) -> Void)?
 
     private let browser = ICDeviceBrowser()
     private var camera: ICCameraDevice?
@@ -15,6 +18,17 @@ final class USBCameraLink: NSObject, CameraLink {
     private var destination = CanonCaptureDestination()
     private var poll: Timer?
     private var ticks = 0
+
+    // Imagem ao vivo
+    private var wantsLive = false
+    private var liveOn = false
+    private var fetching = false
+    private var liveToken = 0
+    private var cameraOutput: UInt32?      // último destino avisado pela câmera
+    private var originalOutput: UInt32?    // para devolver ao sair
+    private var lastGoodFrame = 0.0
+    private var cableOnly = false
+    private var warned = false
 
     func connect() {
         onState?(.working("Pedindo permissão…"))
@@ -35,6 +49,7 @@ final class USBCameraLink: NSObject, CameraLink {
     func disconnect() {
         poll?.invalidate()
         poll = nil
+        stopLive()
         if prepared {
             send(PTPOp.setRemoteMode, [0]) { _ in }
         }
@@ -74,7 +89,11 @@ final class USBCameraLink: NSObject, CameraLink {
             completion(result)
             guard let self else { return }
             // A câmera fica "ocupada" se os avisos dela não forem lidos.
-            self.readEvents { self.shooting = false }
+            self.readEvents {
+                self.shooting = false
+                self.lastGoodFrame = CACurrentMediaTime()
+                self.fetch()
+            }
         }
     }
 
@@ -99,6 +118,7 @@ final class USBCameraLink: NSObject, CameraLink {
                         self.prepared = true
                         self.onState?(.ready("\(name) · cabo"))
                         self.startPolling()
+                        if self.wantsLive { self.startLive() }
                     }
                 }
             }
@@ -123,8 +143,97 @@ final class USBCameraLink: NSObject, CameraLink {
 
     private func readEvents(_ done: @escaping () -> Void) {
         send(PTPOp.getEvent, []) { [weak self] result in
-            if case .success(let data) = result { self?.destination.apply(eventData: data) }
+            if case .success(let data) = result {
+                self?.destination.apply(eventData: data)
+                if let output = CanonLiveView.output(in: data) { self?.cameraOutput = output }
+            }
             done()
+        }
+    }
+
+    // MARK: Imagem ao vivo
+
+    func setLiveView(_ on: Bool) {
+        wantsLive = on
+        if on { if prepared { startLive() } } else { stopLive() }
+    }
+
+    private func startLive() {
+        guard prepared, !liveOn else { return }
+        liveOn = true
+        liveToken += 1
+        cableOnly = false
+        warned = false
+        lastGoodFrame = CACurrentMediaTime()
+        if originalOutput == nil { originalOutput = cameraOutput ?? CanonLiveView.screen }
+        let token = liveToken
+        // As mirrorless já ficam nesse modo; se a câmera recusar, segue assim mesmo.
+        send(PTPOp.setPropValueEx, [], out: PTPCodec.propertyPayload(CanonLiveView.modeProperty, value: 1)) { [weak self] _ in
+            // Tela da câmera + cabo, para o visor dela continuar aceso.
+            self?.setOutput(CanonLiveView.screen | CanonLiveView.cable) { accepted in
+                guard let self, self.liveOn, token == self.liveToken else { return }
+                if accepted { self.fetch() } else { self.useCableOnly() }
+            }
+        }
+    }
+
+    private func stopLive() {
+        guard liveOn else { return }
+        liveOn = false
+        fetching = false
+        liveToken += 1
+        if prepared, let original = originalOutput { setOutput(original) { _ in } }
+        originalOutput = nil
+        onNotice?(nil)
+    }
+
+    private func useCableOnly() {
+        cableOnly = true
+        lastGoodFrame = CACurrentMediaTime()
+        setOutput(CanonLiveView.cable) { [weak self] _ in self?.fetch() }
+    }
+
+    private func setOutput(_ value: UInt32, _ done: @escaping (Bool) -> Void) {
+        let payload = PTPCodec.propertyPayload(CanonLiveView.outputProperty, value: value)
+        send(PTPOp.setPropValueEx, [], out: payload) { result in
+            if case .success = result { done(true) } else { done(false) }
+        }
+    }
+
+    /// Pede um quadro; quando ele chega, pede o próximo. Para enquanto a câmera fotografa.
+    private func fetch() {
+        guard liveOn, prepared, !shooting, !fetching else { return }
+        fetching = true
+        let token = liveToken
+        let asked = CACurrentMediaTime()
+        send(PTPOp.getViewFinderData, CanonLiveView.requestParams) { [weak self] result in
+            guard let self, token == self.liveToken else { return }
+            self.fetching = false
+            let now = CACurrentMediaTime()
+            var wait = 0.015
+            switch result {
+            case .success(let data):
+                if let jpeg = CanonLiveView.jpeg(in: data) {
+                    self.lastGoodFrame = now
+                    if self.warned { self.warned = false; self.onNotice?(nil) }
+                    self.onFrame?(jpeg, now)
+                    wait = max(0, 1.0 / 30 - (now - asked)) // no máximo 30 quadros por segundo
+                }
+            case .failure(let error):
+                if (error as? LinkError)?.temporary != true { wait = 0.25 }
+            }
+            if now - self.lastGoodFrame > 3 {
+                if !self.cableOnly { return self.useCableOnly() }
+                if !self.warned {
+                    self.warned = true
+                    self.onNotice?("A Canon não está mandando a imagem. Deixe em modo foto, fora do menu e do play.")
+                }
+                wait = 0.5
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, token == self.liveToken else { return }
+                self.fetch()
+            }
         }
     }
 
@@ -140,9 +249,9 @@ final class USBCameraLink: NSObject, CameraLink {
                 if let error { return completion(.failure(error)) }
                 // Um dos blocos é a resposta (tipo 3) e o outro são os dados.
                 if let response = PTPCodec.response(in: second) {
-                    completion(response.isOK ? .success(first) : .failure(LinkError(response.explanation)))
+                    completion(response.isOK ? .success(first) : .failure(LinkError(response.explanation, temporary: response.isTemporary)))
                 } else if let response = PTPCodec.response(in: first) {
-                    completion(response.isOK ? .success(second) : .failure(LinkError(response.explanation)))
+                    completion(response.isOK ? .success(second) : .failure(LinkError(response.explanation, temporary: response.isTemporary)))
                 } else {
                     completion(.failure(LinkError("resposta desconhecida da câmera")))
                 }
@@ -174,6 +283,8 @@ extension USBCameraLink: ICDeviceBrowserDelegate {
         prepared = false
         preparing = false
         shooting = false
+        stopLive()
+        cameraOutput = nil
         onState?(.working("Cabo solto ou câmera desligada"))
     }
 }

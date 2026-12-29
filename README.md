@@ -1,17 +1,18 @@
 # Disparo Corrida
 
-App de iPhone que reconhece corredores pela câmera do celular e dispara uma Canon EOS (feito para a R8) quando eles chegam ao ponto escolhido.
+App de iPhone que mostra a imagem ao vivo de uma Canon EOS (feito para a R8), reconhece os corredores nela e dispara a câmera quando eles chegam ao ponto escolhido.
 
-**Situação: versão 0.1, ainda não testada em iPhone nem em câmera de verdade.**
+**Situação: versão 0.2, em testes. A imagem ao vivo da Canon ainda não foi confirmada numa R8.**
 
 ## O que faz
 
+- Mostra na tela a imagem da própria Canon, pelo mesmo cabo. A câmera do iPhone fica como opção em Ajustes.
 - Dispara a Canon pelo cabo USB-C. O Wi-Fi (CCAPI) fica como reserva.
 - Modo **Passando de lado**: dispara quando o corredor cruza a linha.
 - Modo **Vindo de frente**: dispara quando o corredor chega ao tamanho escolhido na tela.
 - Cada pessoa dispara uma vez, com contador de corredores.
 - **Antecipar** compensa o atraso entre o comando e a foto.
-- **Ensaiar sem câmera** testa só a detecção.
+- **Ensaiar sem câmera**, com a imagem do iPhone, testa só a detecção.
 
 O reconhecimento roda no próprio iPhone. O app não grava nem envia imagens das pessoas.
 
@@ -28,7 +29,7 @@ Cada envio para a branch `main` compila o app no GitHub Actions e publica o arqu
 
 1. Ponha a R8 em modo foto, com cartão, e ligue-a.
 2. Abra o app, toque em **Conectar pelo cabo**, aceite as permissões e conecte o cabo USB-C de dados.
-3. Toque em **Foto de teste**. Confira se a câmera disparou e se a foto está no cartão.
+3. Espere a imagem da Canon aparecer e toque em **Foto de teste**. Confira se a câmera disparou e se a foto está no cartão.
 4. Arraste a linha até o ponto da foto e toque em **Iniciar disparo**.
 5. Olhe as primeiras fotos e ajuste **Antecipar**.
 

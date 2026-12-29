@@ -5,6 +5,9 @@ public struct CCAPIShutter: Equatable {
     public var simplePath: String?
     public var manualPath: String?
     public var manualMethod = "POST"
+    /// Imagem ao vivo: ligar/desligar e pegar um quadro.
+    public var livePath: String?
+    public var framePath: String?
 
     /// Lê a lista de comandos que a câmera devolve em GET /ccapi.
     public init(discovery data: Data) {
@@ -22,6 +25,8 @@ public struct CCAPIShutter: Equatable {
                 if path.hasSuffix("/shooting/control/shutterbutton"), entry["post"] as? Bool == true {
                     simplePath = path
                 }
+                if path.hasSuffix("/shooting/liveview"), entry["post"] as? Bool == true { livePath = path }
+                if path.hasSuffix("/shooting/liveview/flip"), entry["get"] as? Bool == true { framePath = path }
                 if path.hasSuffix("/shooting/control/shutterbutton/manual") {
                     if entry["put"] as? Bool == true {
                         manualPath = path; manualMethod = "PUT"

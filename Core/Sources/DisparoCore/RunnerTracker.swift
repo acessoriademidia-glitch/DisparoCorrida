@@ -64,7 +64,10 @@ public final class RunnerTracker {
     public var settings = TriggerSettings()
     private var nextID = 1
     private var lastShot = -Double.infinity
-    private let maxGap = 0.5
+    /// Tempo que uma pessoa pode sumir (a imagem para enquanto a câmera fotografa) sem virar outra.
+    public var maxGap = 0.5
+    /// Largura dividida pela altura da imagem.
+    public var aspect = 16.0 / 9.0
 
     public init() {}
 
@@ -102,8 +105,8 @@ public final class RunnerTracker {
             for (p, box) in people.enumerated() {
                 let size = max(track.box.height, box.height)
                 let ratio = min(track.box.height, box.height) / size
-                // Distância medida em alturas de pessoa; 16:9 corrige a escala horizontal.
-                let dx = (box.centerX - px) * 16 / 9
+                // Distância medida em alturas de pessoa; o formato da imagem corrige a escala horizontal.
+                let dx = (box.centerX - px) * aspect
                 let dy = box.centerY - py
                 let distance = (dx * dx + dy * dy).squareRoot() / size
                 if distance < 0.6, ratio > 0.55 {

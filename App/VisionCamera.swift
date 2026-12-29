@@ -120,13 +120,7 @@ extension VisionCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
         let time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up, options: [:])
         do { try handler.perform([request]) } catch { return }
-        let people = (request.results ?? [])
-            .filter { $0.confidence > 0.45 }
-            .map { person -> PersonBox in
-                let b = person.boundingBox // origem embaixo à esquerda
-                return PersonBox(x: Double(b.minX), y: Double(1 - b.maxY),
-                                 width: Double(b.width), height: Double(b.height))
-            }
+        let people = (request.results ?? []).people
         DispatchQueue.main.async { self.onPeople?(people, time) }
     }
 }

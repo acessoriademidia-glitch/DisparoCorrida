@@ -35,7 +35,7 @@ struct ContentView: View {
                 Text("corredores").font(.subheadline).foregroundStyle(.secondary)
             }
             Text(counts).font(.caption).foregroundStyle(.secondary)
-            if let message = model.message {
+            if let message = model.message ?? model.notice {
                 Text(message).font(.caption).foregroundStyle(.orange).lineLimit(3)
             }
             Spacer(minLength: 0)
@@ -45,11 +45,21 @@ struct ContentView: View {
             }
             Button("Foto de teste") { model.shoot() }
                 .buttonStyle(PanelButton(filled: false))
-            Button(model.armed ? "Parar" : (model.linkState.isReady ? "Iniciar disparo" : "Ensaiar sem câmera")) {
-                model.armed.toggle()
-            }
-            .buttonStyle(PanelButton(filled: true, color: model.armed ? .red : accent))
+                .disabled(waitsForCanon)
+                .opacity(waitsForCanon ? 0.4 : 1)
+            Button(armLabel) { model.armed.toggle() }
+                .buttonStyle(PanelButton(filled: true, color: model.armed ? .red : accent))
+                .disabled(waitsForCanon && !model.armed)
+                .opacity(waitsForCanon && !model.armed ? 0.4 : 1)
         }
+    }
+
+    /// Com a imagem da Canon não há o que fazer antes de ela conectar.
+    private var waitsForCanon: Bool { model.source == .canon && !model.linkState.isReady }
+
+    private var armLabel: String {
+        if model.armed { return "Parar" }
+        return model.linkState.isReady || model.source == .canon ? "Iniciar disparo" : "Ensaiar sem câmera"
     }
 
     private var isWorking: Bool {
@@ -93,7 +103,7 @@ struct PanelButton: ButtonStyle {
     }
 }
 
-/// Imagem do iPhone com os quadrados e a linha. Arraste para mover a linha.
+/// Imagem da Canon (ou do iPhone) com os quadrados e a linha. Arraste para mover a linha.
 struct LiveView: View {
     @EnvironmentObject var model: AppModel
 
@@ -101,7 +111,22 @@ struct LiveView: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack(alignment: .topLeading) {
-                CameraPreview(camera: model.camera)
+                if model.source == .canon {
+                    CanonPreview(screen: model.canonScreen)
+                    if !model.hasImage {
+                        VStack(spacing: 8) {
+                            Image(systemName: "camera").font(.largeTitle)
+                            Text(model.linkState.isReady ? "Esperando a imagem da Canon…" : "Conecte a Canon para ver a imagem dela aqui")
+                                .font(.callout).multilineTextAlignment(.center)
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding()
+                        .frame(width: size.width, height: size.height)
+                        .background(Color.white.opacity(0.06))
+                    }
+                } else {
+                    CameraPreview(camera: model.camera)
+                }
                 ForEach(Array(model.people.enumerated()), id: \.offset) { _, p in
                     Rectangle()
                         .stroke(Color.yellow, lineWidth: 2)
@@ -138,7 +163,8 @@ struct LiveView: View {
             .overlay(Rectangle().stroke(accent, lineWidth: model.flash ? 10 : 0))
             .clipped()
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .aspectRatio(CGFloat(model.aspect), contentMode: .fit)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -158,4 +184,38 @@ struct CameraPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {}
+}
+
+/// Guarda a tela onde os quadros da Canon aparecem, sem redesenhar o resto do app a cada quadro.
+final class CanonScreen {
+    private(set) var image: UIImage?
+    weak var view: UIImageView? { didSet { view?.image = image } }
+
+    func show(_ new: UIImage?) {
+        image = new
+        view?.image = new
+    }
+}
+
+struct CanonPreview: UIViewRepresentable {
+    let screen: CanonScreen
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.backgroundColor = .black
+        view.contentMode = .scaleAspectFit
+        // Sem isto, a imagem empurraria o tamanho da tela.
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            view.setContentHuggingPriority(.fittingSizeLevel, for: axis)
+            view.setContentCompressionResistancePriority(.fittingSizeLevel, for: axis)
+        }
+        screen.view = view
+        return view
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
 }

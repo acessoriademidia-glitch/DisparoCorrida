@@ -10,13 +10,19 @@ public enum PTPOp {
     public static let keepDeviceOn: UInt16 = 0x911D
     public static let remoteReleaseOn: UInt16 = 0x9128
     public static let remoteReleaseOff: UInt16 = 0x9129
+    public static let getViewFinderData: UInt16 = 0x9153
 }
 
 public struct PTPResponse: Equatable {
     public static let ok: UInt16 = 0x2001
+    public static let busy: UInt16 = 0x2019
+    /// A câmera ainda não tem um quadro novo da imagem ao vivo.
+    public static let notReady: UInt16 = 0xA102
     public let code: UInt16
     public init(code: UInt16) { self.code = code }
     public var isOK: Bool { code == PTPResponse.ok }
+    /// Vale a pena tentar de novo daqui a pouco.
+    public var isTemporary: Bool { code == PTPResponse.busy || code == PTPResponse.notReady }
 
     public var explanation: String {
         switch code {
@@ -25,6 +31,7 @@ public struct PTPResponse: Equatable {
         case 0x2003: return "sessão fechada"
         case 0x2005: return "comando não aceito por esta câmera"
         case 0x2019: return "câmera ocupada"
+        case 0xA102: return "imagem ainda não pronta"
         default: return String(format: "código 0x%04X", Int(code))
         }
     }
@@ -53,8 +60,10 @@ public enum PTPCodec {
 
     /// Procura o pacote de resposta (tipo 3) num bloco devolvido pelo iOS.
     public static func response(in data: Data) -> PTPResponse? {
+        // A resposta é curta. Um bloco grande é sempre dado, mesmo que comece parecido.
+        guard data.count >= 8, data.count <= 64 else { return nil }
         let b = [UInt8](data)
-        guard b.count >= 8, read16(b, 4) == 3 else { return nil }
+        guard read16(b, 4) == 3 else { return nil }
         return PTPResponse(code: read16(b, 6))
     }
 
@@ -111,5 +120,55 @@ public struct CanonCaptureDestination: Equatable {
             }
             i += size
         }
+    }
+}
+
+/// Imagem ao vivo da câmera (a mesma que aparece na tela dela), pedida quadro a quadro.
+public enum CanonLiveView {
+    public static let modeProperty: UInt32 = 0xD1B1
+    public static let outputProperty: UInt32 = 0xD1B0
+    /// Bits do destino da imagem: 1 = tela da câmera, 2 = cabo.
+    public static let screen: UInt32 = 1
+    public static let cable: UInt32 = 2
+    public static let requestParams: [UInt32] = [0x0020_0000, 0, 0]
+
+    /// Tira o JPEG da resposta: blocos de tamanho(4) tipo(4) dados. O JPEG vem no tipo 1, 9 ou 11.
+    public static func jpeg(in data: Data) -> Data? {
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data? in
+            func u16(_ i: Int) -> Int { Int(raw[i]) | Int(raw[i + 1]) << 8 }
+            func u32(_ i: Int) -> Int { u16(i) | u16(i + 2) << 16 }
+            var i = 0
+            // Aceita dados com ou sem o cabeçalho PTP de 12 bytes.
+            if raw.count >= 12, u16(4) == 2, u16(6) == Int(PTPOp.getViewFinderData) { i = 12 }
+            while i + 8 <= raw.count {
+                let size = u32(i)
+                let type = u32(i + 4)
+                guard size >= 8, size <= raw.count - i else { return nil }
+                if type == 1 || type == 9 || type == 11, size > 12, raw[i + 8] == 0xFF, raw[i + 9] == 0xD8 {
+                    return Data(raw[(i + 8)..<(i + size)])
+                }
+                i += size
+            }
+            return nil
+        }
+    }
+
+    /// Último valor do destino da imagem nos avisos da câmera (GetEvent), se houver.
+    public static func output(in eventData: Data) -> UInt32? {
+        var b = [UInt8](eventData)
+        if b.count >= 12, PTPCodec.read16(b, 4) == 2, PTPCodec.read16(b, 6) == PTPOp.getEvent {
+            b.removeFirst(12)
+        }
+        var i = 0
+        var value: UInt32?
+        while i + 8 <= b.count {
+            let size = Int(PTPCodec.read32(b, i))
+            guard size >= 8, i + size <= b.count else { break }
+            if PTPCodec.read32(b, i + 4) == 0xC189, size >= 16, PTPCodec.read32(b, i + 8) == outputProperty {
+                value = PTPCodec.read32(b, i + 12)
+            }
+            i += size
+        }
+        return value
     }
 }

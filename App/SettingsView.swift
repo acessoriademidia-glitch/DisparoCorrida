@@ -9,6 +9,35 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Imagem", selection: $model.source) {
+                        Text("Câmera Canon").tag(ImageSource.canon)
+                        Text("iPhone").tag(ImageSource.iphone)
+                    }
+                    .pickerStyle(.segmented)
+                    if model.source == .canon {
+                        Picker("Posição da Canon", selection: $model.position) {
+                            Text("Deitada").tag(CameraPosition.landscape)
+                            Text("Em pé, punho para cima").tag(CameraPosition.gripUp)
+                            Text("Em pé, punho para baixo").tag(CameraPosition.gripDown)
+                        }
+                    } else {
+                        Picker("Zoom", selection: $model.zoom) {
+                            Text("0,5×").tag(0.5)
+                            Text("1×").tag(1.0)
+                            Text("2×").tag(2.0)
+                            Text("4×").tag(4.0)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                } header: {
+                    Text("Imagem na tela")
+                } footer: {
+                    Text(model.source == .canon
+                         ? "Mostra o que a Canon está vendo, com a lente e o zoom dela. A linha fica no mesmo lugar da foto."
+                         : "Usa a câmera do iPhone para ver os corredores. A Canon só fotografa.")
+                }
+
+                Section {
                     Picker("Ligação", selection: $model.kind) {
                         Text("Cabo USB-C").tag(LinkKind.usb)
                         Text("Wi-Fi").tag(LinkKind.wifi)
@@ -21,7 +50,7 @@ struct SettingsView: View {
                             .autocorrectionDisabled()
                     }
                 } header: {
-                    Text("Câmera")
+                    Text("Ligação com a Canon")
                 } footer: {
                     Text(model.kind == .usb
                          ? "Use um cabo USB-C de dados. Com o cartão quase vazio a conexão é mais rápida."
@@ -58,16 +87,6 @@ struct SettingsView: View {
                     Text("Foto")
                 } footer: {
                     Text("Para sequência, ponha a câmera em disparo contínuo e aumente \"Segurar o botão\". Desligar o foco é mais rápido, mas o foco precisa estar pronto.")
-                }
-
-                Section("Câmera do iPhone") {
-                    Picker("Zoom", selection: $model.zoom) {
-                        Text("0,5×").tag(0.5)
-                        Text("1×").tag(1.0)
-                        Text("2×").tag(2.0)
-                        Text("4×").tag(4.0)
-                    }
-                    .pickerStyle(.segmented)
                 }
 
                 Section {

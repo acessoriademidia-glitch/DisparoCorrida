@@ -5,14 +5,27 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: montar
+  cancel-in-progress: true
 jobs:
-  ipa:
-    runs-on: macos-15
-    timeout-minutes: 40
+  logica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Testar a lógica do disparo
         run: swift test --package-path Core
+  ipa:
+    # Faltam Macs no GitHub: pede três tipos e aproveita o que ficar livre primeiro.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
       - name: Gerar projeto
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -30,12 +43,14 @@ jobs:
           zip -qry DisparoCorrida.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DisparoCorrida-ipa
+          name: DisparoCorrida-ipa-${{ matrix.mac }}
           path: DisparoCorrida.ipa
       - name: Publicar para baixar
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v0.1.${{ github.run_number }}"
+          gh release view "$TAG" >/dev/null 2>&1 && { echo "Já publicado"; exit 0; }
           gh release create "$TAG" DisparoCorrida.ipa --title "Disparo Corrida $TAG" \
-            --notes "IPA sem assinatura. Assine com Sideloadly ou AltStore." --target "$GITHUB_SHA"
+            --notes "IPA sem assinatura. Assine com Sideloadly ou AltStore." --target "$GITHUB_SHA" \
+            || gh release view "$TAG"

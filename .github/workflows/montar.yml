@@ -26,6 +26,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Usar o Xcode mais novo da máquina
+        run: |
+          NOVO=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$NOVO" ]; then sudo xcode-select -s "$NOVO"; fi
+          xcodebuild -version
       - name: Gerar projeto
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -49,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.2.${{ github.run_number }}"
+          TAG="v0.3.${{ github.run_number }}"
           gh release view "$TAG" >/dev/null 2>&1 && { echo "Já publicado"; exit 0; }
           gh release create "$TAG" DisparoCorrida.ipa --title "Disparo Corrida $TAG" \
             --notes "IPA sem assinatura. Assine com Sideloadly ou AltStore." --target "$GITHUB_SHA" \

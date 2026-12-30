@@ -141,6 +141,23 @@ public final class RunnerTracker {
         tracks[index] = track
     }
 
+    /// Segundos até a pessoa chegar ao ponto da foto, ou nil se ela não está indo para lá.
+    public func timeToPhoto(_ track: Track) -> Double? {
+        guard track.hits >= 3, !track.fired else { return nil }
+        let left: Double
+        switch settings.mode {
+        case .line:
+            guard abs(track.vx) > 0.03 else { return nil }
+            if settings.direction == .leftToRight && track.vx < 0 { return nil }
+            if settings.direction == .rightToLeft && track.vx > 0 { return nil }
+            left = (settings.lineX - track.box.centerX) / track.vx
+        case .approach:
+            guard track.vh > 0.01 else { return nil }
+            left = (settings.targetHeight - track.box.height) / track.vh
+        }
+        return left > 0 && left <= 5 ? left : nil
+    }
+
     private func shouldFire(_ track: Track) -> Bool {
         guard track.hits >= 3 else { return false }
         switch settings.mode {

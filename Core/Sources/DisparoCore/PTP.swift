@@ -155,6 +155,14 @@ public enum CanonLiveView {
 
     /// Último valor do destino da imagem nos avisos da câmera (GetEvent), se houver.
     public static func output(in eventData: Data) -> UInt32? {
+        CanonEvents.value(of: outputProperty, in: eventData)
+    }
+}
+
+/// Leitura dos avisos da câmera: blocos de tamanho(4) tipo(4) dados.
+public enum CanonEvents {
+    /// Último valor avisado de uma propriedade de 32 bits, se houver.
+    public static func value(of property: UInt32, in eventData: Data) -> UInt32? {
         var b = [UInt8](eventData)
         if b.count >= 12, PTPCodec.read16(b, 4) == 2, PTPCodec.read16(b, 6) == PTPOp.getEvent {
             b.removeFirst(12)
@@ -164,11 +172,20 @@ public enum CanonLiveView {
         while i + 8 <= b.count {
             let size = Int(PTPCodec.read32(b, i))
             guard size >= 8, i + size <= b.count else { break }
-            if PTPCodec.read32(b, i + 4) == 0xC189, size >= 16, PTPCodec.read32(b, i + 8) == outputProperty {
+            if PTPCodec.read32(b, i + 4) == 0xC189, size >= 16, PTPCodec.read32(b, i + 8) == property {
                 value = PTPCodec.read32(b, i + 12)
             }
             i += size
         }
         return value
     }
+}
+
+/// Modo de foco da Canon. Só o Servo segue focando enquanto o botão fica a meio curso.
+public enum CanonFocus {
+    public static let property: UInt32 = 0xD108
+    public static let oneShot: UInt32 = 0
+    public static let servo: UInt32 = 1
+    public static let automatic: UInt32 = 2
+    public static let manual: UInt32 = 3
 }

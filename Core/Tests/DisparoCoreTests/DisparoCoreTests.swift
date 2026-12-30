@@ -61,6 +61,26 @@ final class DisparoCoreTests: XCTestCase {
         XCTAssertEqual(shots[0], 1.6, accuracy: 0.07)
     }
 
+    func testCountdownToTheLine() {
+        let k = RunnerTracker()
+        k.settings.lead = 0
+        for i in 0..<10 { k.update([box(0.1 + 0.5 * Double(i) / 30)], at: Double(i) / 30) }
+        // Centro em 0,25; faltam 0,25 da tela a 0,5 por segundo.
+        XCTAssertEqual(k.timeToPhoto(k.tracks[0]) ?? 0, 0.5, accuracy: 0.02)
+        k.settings.direction = .rightToLeft
+        XCTAssertNil(k.timeToPhoto(k.tracks[0]))
+        k.settings.direction = .both
+        k.settings.lineX = 0.1
+        XCTAssertNil(k.timeToPhoto(k.tracks[0]))
+    }
+
+    func testFocusModeEvent() {
+        var d = Data()
+        for v: UInt32 in [16, 0xC189, 0xD108, 0, 16, 0xC189, 0xD1B0, 3, 16, 0xC189, 0xD108, 1, 8, 0] { PTPCodec.append32(&d, v) }
+        XCTAssertEqual(CanonEvents.value(of: CanonFocus.property, in: d), CanonFocus.servo)
+        XCTAssertNil(CanonEvents.value(of: CanonFocus.property, in: Data()))
+    }
+
     func testSecondRunnerSurvivesPhotoBlackout() {
         // A imagem da Canon para por 0,6 s depois da primeira foto; o segundo corredor vem logo atrás.
         let k = RunnerTracker()
@@ -153,6 +173,11 @@ final class DisparoCoreTests: XCTestCase {
         XCTAssertEqual(s.manualPath, "/ccapi/ver100/shooting/control/shutterbutton/manual")
         XCTAssertEqual(s.livePath, "/ccapi/ver100/shooting/liveview")
         XCTAssertEqual(s.framePath, "/ccapi/ver100/shooting/liveview/flip")
+        XCTAssertNil(s.focusPath)
+        let focus = CCAPIShutter.servo(in: Data(#"{"value":"oneshot","ability":["oneshot","servo"]}"#.utf8))
+        XCTAssertEqual(focus?.current, "oneshot")
+        XCTAssertEqual(focus?.servo, "servo")
+        XCTAssertNil(CCAPIShutter.servo(in: Data(#"{"value":"manual","ability":[]}"#.utf8)))
         XCTAssertEqual(CCAPIShutter.baseURL(from: "192.168.1.2")?.absoluteString, "http://192.168.1.2:8080")
     }
 }

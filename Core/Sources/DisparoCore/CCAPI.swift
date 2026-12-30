@@ -8,6 +8,8 @@ public struct CCAPIShutter: Equatable {
     /// Imagem ao vivo: ligar/desligar e pegar um quadro.
     public var livePath: String?
     public var framePath: String?
+    /// Operação de foco (One-Shot, Servo).
+    public var focusPath: String?
 
     /// Lê a lista de comandos que a câmera devolve em GET /ccapi.
     public init(discovery data: Data) {
@@ -27,6 +29,7 @@ public struct CCAPIShutter: Equatable {
                 }
                 if path.hasSuffix("/shooting/liveview"), entry["post"] as? Bool == true { livePath = path }
                 if path.hasSuffix("/shooting/liveview/flip"), entry["get"] as? Bool == true { framePath = path }
+                if path.hasSuffix("/shooting/settings/afoperation"), entry["put"] as? Bool == true { focusPath = path }
                 if path.hasSuffix("/shooting/control/shutterbutton/manual") {
                     if entry["put"] as? Bool == true {
                         manualPath = path; manualMethod = "PUT"
@@ -36,6 +39,15 @@ public struct CCAPIShutter: Equatable {
                 }
             }
         }
+    }
+
+    /// Resposta de GET no modo de foco: o valor atual e o nome que esta câmera dá ao Servo.
+    public static func servo(in data: Data) -> (current: String, servo: String)? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let current = root["value"] as? String,
+              let options = root["ability"] as? [String],
+              let servo = options.first(where: { $0.lowercased().contains("servo") }) else { return nil }
+        return (current, servo)
     }
 
     /// Aceita "192.168.1.2", "192.168.1.2:8080" ou o endereço completo.

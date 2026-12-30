@@ -11,6 +11,24 @@ enum ImageSource: String, CaseIterable {
     case canon, iphone
 }
 
+/// Quando a Canon foca.
+enum FocusStyle: String, CaseIterable {
+    case continuous, onShot, off
+}
+
+/// Um corredor na tela e quanto falta para a foto dele.
+struct RunnerMark: Identifiable, Equatable {
+    let id: Int
+    let box: PersonBox
+    var seconds: Double?
+    var done = false
+}
+
+struct ShotCard: Equatable {
+    let number: Int
+    let image: UIImage?
+}
+
 final class AppModel: ObservableObject {
     let camera = VisionCamera()
     let canonScreen = CanonScreen()
@@ -21,8 +39,16 @@ final class AppModel: ObservableObject {
     private let store = UserDefaults.standard
 
     @Published var linkState: LinkState = .off
-    @Published var armed = false { didSet { if armed { tracker.resetTracks() } } }
-    @Published var people: [PersonBox] = []
+    @Published var armed = false {
+        didSet {
+            guard armed != oldValue else { return }
+            if armed { tracker.resetTracks() }
+            applyFocus()
+        }
+    }
+    @Published var runners: [RunnerMark] = []
+    @Published var card: ShotCard?
+    @Published var focusState: FocusState = .off
     @Published var total = 0
     @Published var photos = 0
     @Published var misses = 0
@@ -44,7 +70,9 @@ final class AppModel: ObservableObject {
     @Published var address: String { didSet { save(address, "address") } }
     @Published var trigger: TriggerSettings { didSet { tracker.settings = trigger; saveTrigger() } }
     @Published var hold: Double { didSet { save(hold, "hold") } }
-    @Published var autofocus: Bool { didSet { save(autofocus, "autofocus") } }
+    @Published var focus: FocusStyle { didSet { save(focus.rawValue, "focusStyle"); applyFocus() } }
+    /// Cores claras e sólidas, para enxergar no sol.
+    @Published var sun: Bool { didSet { save(sun, "sun") } }
     @Published var zoom: Double { didSet { save(zoom, "zoom"); camera.setZoom(zoom) } }
 
     private var lastFrame = 0.0
@@ -68,7 +96,10 @@ final class AppModel: ObservableObject {
         kind = LinkKind(rawValue: d.string(forKey: "kind") ?? "") ?? .usb
         address = d.string(forKey: "address") ?? ""
         hold = number("hold", 0.05)
-        autofocus = d.object(forKey: "autofocus") as? Bool ?? true
+        // Quem tinha desligado o foco na versão anterior continua com ele desligado.
+        let before = d.object(forKey: "autofocus") as? Bool ?? true
+        focus = FocusStyle(rawValue: d.string(forKey: "focusStyle") ?? "") ?? (before ? .continuous : .off)
+        sun = d.bool(forKey: "sun")
         zoom = number("zoom", 1)
         tracker.settings = t
         feed.position = position
@@ -78,16 +109,16 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
         UIApplication.shared.isIdleTimerDisabled = true
-        camera.onPeople = { [weak self] people, time in
+        camera.onPeople = { [weak self] people, shape, time in
             guard let self, self.source == .iphone else { return }
+            self.shape(shape)
             self.hasImage = true
             self.frame(people, time)
         }
         feed.onResult = { [weak self] image, people, time in
             guard let self, self.source == .canon, self.linkState.isReady else { return }
             self.canonScreen.show(image)
-            let shape = Double(image.size.width / max(image.size.height, 1))
-            if abs(shape - self.aspect) > 0.01 { self.aspect = shape; self.tracker.aspect = shape }
+            self.shape(Double(image.size.width / max(image.size.height, 1)))
             if !self.hasImage { self.hasImage = true }
             self.frame(people, time)
         }
@@ -108,6 +139,26 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: Imagem
+
+    /// A imagem mudou de formato (deitada ou em pé): as posições antigas não valem mais.
+    private func shape(_ new: Double) {
+        guard new > 0, abs(new - aspect) > 0.01 else { return }
+        aspect = new
+        tracker.aspect = new
+        tracker.resetTracks()
+        runners = []
+    }
+
+    /// Gira a imagem da Canon: deitada, em pé com o punho para cima, em pé com o punho para baixo.
+    func turnImage() {
+        let all = CameraPosition.allCases
+        guard let now = all.firstIndex(of: position) else { return }
+        position = all[(now + 1) % all.count]
+    }
+
+    private func applyFocus() {
+        link?.setFocusHold(armed && focus == .continuous)
+    }
 
     /// Só uma câmera trabalha por vez: com a imagem da Canon, a do iPhone fica desligada.
     private func applySource() {
@@ -138,7 +189,7 @@ final class AppModel: ObservableObject {
         feed.reset()
         canonScreen.show(nil)
         tracker.resetTracks()
-        people = []
+        runners = []
         hasImage = false
         lastFrame = 0
         fps = 0
@@ -168,8 +219,13 @@ final class AppModel: ObservableObject {
             guard let self, token == self.linkToken else { return }
             self.notice = text
         }
+        new.onFocus = { [weak self] state in
+            guard let self, token == self.linkToken, self.focusState != state else { return }
+            self.focusState = state
+        }
         new.setLiveView(source == .canon)
         link = new
+        applyFocus()
         new.connect()
     }
 
@@ -179,6 +235,7 @@ final class AppModel: ObservableObject {
         link = nil
         linkState = .off
         notice = nil
+        focusState = .off
         if source == .canon { clearImage() }
     }
 
@@ -187,13 +244,16 @@ final class AppModel: ObservableObject {
     func shoot() {
         blink()
         guard let link, linkState.isReady else { return } // modo ensaio: só pisca e conta
-        link.shoot(hold: hold, autofocus: autofocus) { [weak self] result in
+        // A miniatura é o que a Canon via na hora do disparo, não a foto do cartão.
+        let seen = source == .canon ? canonScreen.image : nil
+        link.shoot(hold: hold, autofocus: focus != .off) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let delay):
                 self.photos += 1
                 self.lastDelay = delay
                 self.message = nil
+                self.show(ShotCard(number: self.photos, image: seen))
             case .failure(let error):
                 self.misses += 1
                 self.message = "Não disparou: \(error.localizedDescription)"
@@ -211,11 +271,23 @@ final class AppModel: ObservableObject {
     private func frame(_ boxes: [PersonBox], _ time: Double) {
         if lastFrame > 0, time > lastFrame { fps += 0.1 * (1 / (time - lastFrame) - fps) }
         lastFrame = time
-        people = boxes.filter { $0.height >= trigger.minHeight }
-        guard armed else { return }
+        guard armed else {
+            runners = boxes.filter { $0.height >= trigger.minHeight }.enumerated().map { RunnerMark(id: $0.offset, box: $0.element) }
+            return
+        }
         let result = tracker.update(boxes, at: time)
+        runners = tracker.tracks.filter { $0.lastSeen == time }.map {
+            RunnerMark(id: $0.id, box: $0.box, seconds: tracker.timeToPhoto($0), done: $0.fired)
+        }
         if result.crossed > 0 { total = tracker.total }
         if result.shouldShoot { shoot() }
+    }
+
+    private func show(_ new: ShotCard) {
+        card = new
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            if self?.card == new { self?.card = nil }
+        }
     }
 
     private func blink() {

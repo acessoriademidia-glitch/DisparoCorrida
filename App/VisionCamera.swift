@@ -5,8 +5,8 @@ import DisparoCore
 /// Câmera do iPhone + reconhecimento de pessoas (Vision, tudo dentro do aparelho).
 final class VisionCamera: NSObject {
     let session = AVCaptureSession()
-    /// Pessoas encontradas e o instante do quadro. Chamado na fila principal.
-    var onPeople: (([PersonBox], Double) -> Void)?
+    /// Pessoas encontradas, largura dividida pela altura do quadro e o instante dele. Chamado na fila principal.
+    var onPeople: (([PersonBox], Double, Double) -> Void)?
     var onProblem: ((String) -> Void)?
 
     private let queue = DispatchQueue(label: "disparo.camera", qos: .userInteractive)
@@ -88,7 +88,7 @@ final class VisionCamera: NSObject {
         setZoom(wantedZoom)
     }
 
-    /// Mantém imagem e detecção em pé nos dois lados da posição deitada.
+    /// Mantém imagem e detecção em pé com o iPhone deitado ou na vertical.
     private func followRotation() {
         guard coordinator == nil, let device, let preview else { return }
         let c = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
@@ -121,6 +121,7 @@ extension VisionCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up, options: [:])
         do { try handler.perform([request]) } catch { return }
         let people = (request.results ?? []).people
-        DispatchQueue.main.async { self.onPeople?(people, time) }
+        let shape = Double(CVPixelBufferGetWidth(pixels)) / Double(max(CVPixelBufferGetHeight(pixels), 1))
+        DispatchQueue.main.async { self.onPeople?(people, shape, time) }
     }
 }

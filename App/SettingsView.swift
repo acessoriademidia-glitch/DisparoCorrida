@@ -33,7 +33,7 @@ struct SettingsView: View {
                     Text("Imagem na tela")
                 } footer: {
                     Text(model.source == .canon
-                         ? "Mostra o que a Canon está vendo, com a lente e o zoom dela. A linha fica no mesmo lugar da foto."
+                         ? "Mostra o que a Canon está vendo. Se ela estiver em pé, gire a imagem aqui ou no botão de girar da tela principal."
                          : "Usa a câmera do iPhone para ver os corredores. A Canon só fotografa.")
                 }
 
@@ -69,7 +69,13 @@ struct SettingsView: View {
                             Text("Direita → esquerda").tag(TriggerDirection.rightToLeft)
                         }
                     }
-                    slider("Antecipar", $model.trigger.lead, 0...0.6, "\(Int(model.trigger.lead * 1000)) ms")
+                    Stepper(value: $model.trigger.lead, in: 0...0.6, step: 0.01) {
+                        HStack {
+                            Text("Antecipar")
+                            Spacer()
+                            Text("\(Int((model.trigger.lead * 1000).rounded())) ms").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
                     slider("Ignorar pessoas menores que", $model.trigger.minHeight, 0.05...0.5,
                            "\(Int(model.trigger.minHeight * 100))%")
                     slider("Intervalo entre disparos", $model.trigger.cooldown, 0.1...2,
@@ -81,12 +87,32 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Foco", selection: $model.focus) {
+                        Text("Contínuo").tag(FocusStyle.continuous)
+                        Text("Só na foto").tag(FocusStyle.onShot)
+                        Text("Desligado").tag(FocusStyle.off)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Foco")
+                } footer: {
+                    Text(focusHelp)
+                }
+
+                Section {
                     slider("Segurar o botão", $model.hold, 0.05...2, String(format: "%.2f s", model.hold))
-                    Toggle("Focar antes de cada foto", isOn: $model.autofocus)
                 } header: {
                     Text("Foto")
                 } footer: {
-                    Text("Para sequência, ponha a câmera em disparo contínuo e aumente \"Segurar o botão\". Desligar o foco é mais rápido, mas o foco precisa estar pronto.")
+                    Text("Para sequência, ponha a câmera em disparo contínuo e aumente \"Segurar o botão\".")
+                }
+
+                Section {
+                    Toggle("Cores para sol forte", isOn: $model.sun)
+                } header: {
+                    Text("Aparência")
+                } footer: {
+                    Text("Troca o vidro por botões brancos com letras pretas, mais fáceis de ver na rua.")
                 }
 
                 Section {
@@ -101,6 +127,15 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var focusHelp: String {
+        switch model.focus {
+        case .continuous:
+            return "Depois de tocar em Iniciar, a Canon foca sem parar até a hora da foto, em Servo AF. Ao parar, ela volta ao modo de foco de antes. Gasta mais bateria."
+        case .onShot: return "A Canon só foca no instante do disparo. A foto pode atrasar."
+        case .off: return "A Canon não foca. Deixe o foco pronto no ponto da foto."
+        }
     }
 
     private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,

@@ -7,10 +7,16 @@ final class WiFiCameraLink: CameraLink {
     var onState: ((LinkState) -> Void)?
     var onFrame: ((Data, Double) -> Void)?
     var onNotice: ((String?) -> Void)?
+    var onFocus: ((FocusState) -> Void)?
     private var wantsLive = false
     private var liveToken = 0
     private var liveOn = false
     private var failures = 0
+    private var wantsHold = false
+    private var holding = false
+    private var holdBusy = false
+    private var holdBlocked = false
+    private var originalFocus: String?
     private let address: String
     private var base: URL?
     private var shutter: CCAPIShutter?
@@ -47,8 +53,87 @@ final class WiFiCameraLink: CameraLink {
                 self.shutter = found
                 self.onState?(.ready("Canon · Wi-Fi"))
                 if self.wantsLive { self.startLive() }
+                if self.wantsHold { self.applyHold() }
             }
         }
+    }
+
+    // MARK: Foco contínuo
+
+    func setFocusHold(_ on: Bool) {
+        wantsHold = on
+        holdBlocked = false
+        applyHold()
+    }
+
+    private func applyHold() {
+        guard let shutter, !shooting, !holdBusy else { return }
+        if wantsHold {
+            guard !holding, !holdBlocked else { return }
+            guard let path = shutter.manualPath else {
+                holdBlocked = true
+                onFocus?(.unavailable)
+                return
+            }
+            holdBusy = true
+            useServo { [weak self] accepted in
+                guard let self else { return }
+                guard accepted else {
+                    self.holdBusy = false
+                    self.holdBlocked = true
+                    self.onFocus?(.needsServo)
+                    return
+                }
+                self.request(shutter.manualMethod, path, ["af": true, "action": "half_press"]) { result in
+                    self.holdBusy = false
+                    if case .success = result {
+                        self.holding = true
+                        self.onFocus?(.following)
+                    } else {
+                        self.holdBlocked = true
+                        self.onFocus?(.unavailable)
+                    }
+                    if !self.wantsHold { self.applyHold() }
+                }
+            }
+        } else if holding {
+            holdBusy = true
+            release { [weak self] _ in
+                guard let self else { return }
+                self.holding = false
+                self.holdBusy = false
+                self.restoreFocus()
+                self.onFocus?(.off)
+                if self.wantsHold { self.applyHold() }
+            }
+        } else {
+            restoreFocus()
+            onFocus?(.off)
+        }
+    }
+
+    private func release(_ done: @escaping (Result<Data, Error>) -> Void) {
+        guard let shutter, let path = shutter.manualPath else { return done(.failure(LinkError("sem comando"))) }
+        request(shutter.manualMethod, path, ["af": false, "action": "release"], done)
+    }
+
+    private func useServo(_ done: @escaping (Bool) -> Void) {
+        guard let path = shutter?.focusPath else { return done(false) }
+        request("GET", path, nil) { [weak self] result in
+            guard let self, case .success(let data) = result, let focus = CCAPIShutter.servo(in: data) else { return done(false) }
+            if focus.current == focus.servo { return done(true) }
+            self.request("PUT", path, ["value": focus.servo]) { changed in
+                guard case .success = changed else { return done(false) }
+                self.originalFocus = focus.current
+                done(true)
+            }
+        }
+    }
+
+    private func restoreFocus() {
+        guard let original = originalFocus, let path = shutter?.focusPath else { return }
+        originalFocus = nil
+        request("PUT", path, ["value": original]) { _ in }
     }
 
     func setLiveView(_ on: Bool) {
@@ -108,6 +193,8 @@ final class WiFiCameraLink: CameraLink {
     func disconnect() {
         // Não dá para esperar a resposta: avisa a câmera e fecha quando terminar.
         stopLive()
+        if holding { release { _ in } }
+        restoreFocus()
         session.finishTasksAndInvalidate()
         shutter = nil
         onState?(.off)
@@ -121,9 +208,11 @@ final class WiFiCameraLink: CameraLink {
         let end: (Result<Double, Error>) -> Void = { [weak self] result in
             self?.shooting = false
             completion(result)
+            if self?.wantsHold == true || self?.holding == true { self?.applyHold() }
         }
         // Uma foto usa o comando simples; sequência segura o botão e depois solta.
-        if let path = shutter.simplePath, hold < 0.15 || shutter.manualPath == nil {
+        // Com o foco contínuo, o botão já está a meio curso e só a sequência completa serve.
+        if let path = shutter.simplePath, !holding, hold < 0.15 || shutter.manualPath == nil {
             request("POST", path, ["af": autofocus]) { end($0.map { _ in CFAbsoluteTimeGetCurrent() - started }) }
         } else if let path = shutter.manualPath {
             request(shutter.manualMethod, path, ["af": autofocus, "action": "full_press"]) { [weak self] pressed in
@@ -131,6 +220,7 @@ final class WiFiCameraLink: CameraLink {
                 DispatchQueue.main.asyncAfter(deadline: .now() + max(0, hold)) {
                     guard let self else { return }
                     self.request(shutter.manualMethod, path, ["af": false, "action": "release"]) { _ in
+                        self.holding = false
                         end(pressed.map { _ in delay })
                     }
                 }

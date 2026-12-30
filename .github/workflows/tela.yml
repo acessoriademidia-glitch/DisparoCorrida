@@ -1,0 +1,37 @@
+name: Conferir a tela
+on:
+  push:
+    branches: [tela]
+permissions:
+  contents: write
+jobs:
+  prints:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar para o simulador
+        run: |
+          set -o pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project DisparoCorrida.xcodeproj -scheme DisparoCorrida -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+      - name: Tirar os prints
+        run: |
+          xcrun simctl list devices available | grep -i iphone | head -20
+          ID=$(xcrun simctl list devices available | grep "iPhone 17 Pro Max" | head -1 | grep -oE "[0-9A-F-]{36}")
+          [ -n "$ID" ] || ID=$(xcrun simctl list devices available | grep "Pro Max" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/DisparoCorrida.app
+          mkdir prints
+          for D in empe empe-ligado empe-canonempe-ligado empe-sem empe-sol-aviso deitado deitado-ligado deitado-canonempe deitado-flash-ligado deitado-frente-sol empe-frente; do
+            xcrun simctl terminate "$ID" br.com.disparocorrida.app 2>/dev/null || true
+            xcrun simctl launch "$ID" br.com.disparocorrida.app -demo "$D"
+            sleep 7
+            xcrun simctl io "$ID" screenshot --type=jpeg "prints/$D.jpg"
+          done
+      - name: Guardar
+        run: |
+          git config user.name conferencia; git config user.email conferencia@users.noreply.github.com
+          git checkout --orphan prints; git rm -rfq --cached .; git add -f prints; git commit -qm prints; git push -f origin prints

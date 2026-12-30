@@ -125,6 +125,9 @@ final class AppModel: ObservableObject {
         camera.onProblem = { [weak self] text in self?.message = text }
         camera.setZoom(zoom)
         applySource()
+        #if targetEnvironment(simulator)
+        demo()
+        #endif
     }
 
     func scene(active: Bool) {
